@@ -145,6 +145,8 @@ const els = {
   displaySignoutButton: document.querySelector("#displaySignoutButton"),
   displaySignoutMessage: document.querySelector("#displaySignoutMessage"),
   capacityAlert: document.querySelector("#capacityAlert"),
+  middleDisplaySection: document.querySelector("#middleDisplaySection"),
+  elementaryDisplaySection: document.querySelector("#elementaryDisplaySection"),
   displayCards: document.querySelector("#displayCards"),
   elementaryDisplayCards: document.querySelector("#elementaryDisplayCards"),
   dataContent: document.querySelector("#dataContent"),
@@ -779,17 +781,22 @@ function renderDisplayView() {
   const active = activeTrips();
   const displayTeacher = teacherById(state.selectedDisplayTeacherId);
   const displayClassOut = active.filter((trip) => trip.teacherId === displayTeacher.id);
+  const selectedSectionClasses = teacherClasses(state.selectedDisplaySection);
+  const selectedSectionClassIds = new Set(selectedSectionClasses.map((teacher) => teacher.id));
+  const selectedSectionTrips = active.filter((trip) => selectedSectionClassIds.has(trip.teacherId));
   const destinationNeedsTeacher = els.displayDestinationSelect.value === "Another Teacher's Room";
 
   els.displaySectionTabs.forEach((tab) => {
     tab.classList.toggle("active", tab.dataset.displaySection === state.selectedDisplaySection);
   });
-  els.displayTotalOut.textContent = active.length;
+  els.middleDisplaySection.classList.toggle("hidden", state.selectedDisplaySection !== "middle");
+  els.elementaryDisplaySection.classList.toggle("hidden", state.selectedDisplaySection !== "elementary");
+  els.displayTotalOut.textContent = selectedSectionTrips.length;
   els.displayCapacity.textContent = `${displayClassOut.length} / ${CLASS_OUT_LIMIT} out`;
   els.displayTeacherDestinationField.classList.toggle("hidden", !destinationNeedsTeacher);
   updateDisplaySignoutButton();
 
-  const fullClasses = teacherClasses()
+  const fullClasses = selectedSectionClasses
     .map((teacher) => ({ teacher, trips: active.filter((trip) => trip.teacherId === teacher.id) }))
     .filter((item) => item.trips.length >= CLASS_OUT_LIMIT);
 
