@@ -18,25 +18,29 @@ const TEACHER_CODE = "6767";
 const CLASS_PERIOD_MINUTES = 75;
 const SCHOOL_DAY_MINUTES = 450;
 
-const grades = ["5", "6", "7", "8"];
+const middleGrades = ["5", "6", "7", "8"];
+const elementaryGrades = ["K", "1", "2", "3", "4"];
+const grades = [...elementaryGrades, ...middleGrades];
 const elementaryClasses = [
-  { id: "e-k", name: "Kindergarten", room: "Elementary" },
-  { id: "e-1", name: "1st Grade", room: "Elementary" },
-  { id: "e-2", name: "2nd Grade", room: "Elementary" },
-  { id: "e-3", name: "3rd Grade", room: "Elementary" },
-  { id: "e-4", name: "4th Grade", room: "Elementary" }
+  { id: "e-k", name: "", room: "Kindergarten", section: "elementary", grades: ["K"] },
+  { id: "e-1", name: "", room: "1st Grade", section: "elementary", grades: ["1"] },
+  { id: "e-2", name: "", room: "2nd Grade", section: "elementary", grades: ["2"] },
+  { id: "e-3", name: "", room: "3rd Grade", section: "elementary", grades: ["3"] },
+  { id: "e-4", name: "", room: "4th Grade", section: "elementary", grades: ["4"] }
 ];
 
 let teacherUnlocked = false;
 let teacherSubtab = "overview";
 
 const teachers = [
-  { id: "t-1", name: "", room: "Classroom 1" },
-  { id: "t-2", name: "", room: "Classroom 2" },
-  { id: "t-3", name: "", room: "Classroom 3" },
-  { id: "t-4", name: "", room: "Classroom 4" },
+  { id: "t-1", name: "", room: "Classroom 1", section: "middle", grades: middleGrades },
+  { id: "t-2", name: "", room: "Classroom 2", section: "middle", grades: middleGrades },
+  { id: "t-3", name: "", room: "Classroom 3", section: "middle", grades: middleGrades },
+  { id: "t-4", name: "", room: "Classroom 4", section: "middle", grades: middleGrades },
   { id: "t-deb", name: "Mrs. Deb", room: "Student Support" }
 ];
+
+const defaultTeacherNames = Object.fromEntries([...teachers, ...elementaryClasses].map((teacher) => [teacher.id, teacher.name]));
 
 const baseStudents = [];
 
@@ -52,9 +56,11 @@ const destinations = [
 const defaultState = {
   selectedTeacherId: teachers[0].id,
   selectedTeacherGrade: "5",
+  selectedTeacherSection: "middle",
   selectedDisplayTeacherId: teachers[0].id,
   selectedDisplayGrade: "5",
-  teacherNames: Object.fromEntries(teachers.map((teacher) => [teacher.id, teacher.name])),
+  selectedDisplaySection: "middle",
+  teacherNames: defaultTeacherNames,
   extraStudents: [],
   archivedStudentIds: [],
   medicalNotes: Object.fromEntries(baseStudents.map((student) => [student.id, student.medicalNote])),
@@ -128,6 +134,7 @@ const els = {
   bulkImportMessage: document.querySelector("#bulkImportMessage"),
   displayTotalOut: document.querySelector("#displayTotalOut"),
   displayCapacity: document.querySelector("#displayCapacity"),
+  displaySectionTabs: document.querySelectorAll("[data-display-section]"),
   displaySignoutForm: document.querySelector("#displaySignoutForm"),
   displayTeacherSelect: document.querySelector("#displayTeacherSelect"),
   displayGradeSelect: document.querySelector("#displayGradeSelect"),
@@ -358,8 +365,21 @@ function activeTrips() {
   return state.trips.filter((trip) => !trip.returnedAt);
 }
 
-function teacherClasses() {
-  return teachers.filter((teacher) => teacher.id !== "t-deb");
+function allTeacherRecords() {
+  return [...teachers, ...elementaryClasses];
+}
+
+function signoutClasses() {
+  return [...teachers.filter((teacher) => teacher.id !== "t-deb"), ...elementaryClasses];
+}
+
+function teacherClasses(section = "all") {
+  const classes = signoutClasses();
+  return section === "all" ? classes : classes.filter((teacher) => teacher.section === section);
+}
+
+function gradesForTeacher(teacherId) {
+  return teacherById(teacherId)?.grades || middleGrades;
 }
 
 function studentsForClass(teacherId, grade) {
@@ -376,11 +396,22 @@ function studentNameForTrip(trip, options = {}) {
 }
 
 function teacherById(id) {
-  return teachers.find((teacher) => teacher.id === id);
+  return allTeacherRecords().find((teacher) => teacher.id === id);
 }
 
 function gradeLabel(grade) {
-  return `${grade}th Grade`.replace("5th", "5th").replace("6th", "6th").replace("7th", "7th").replace("8th", "8th");
+  const labels = {
+    K: "Kindergarten",
+    1: "1st Grade",
+    2: "2nd Grade",
+    3: "3rd Grade",
+    4: "4th Grade",
+    5: "5th Grade",
+    6: "6th Grade",
+    7: "7th Grade",
+    8: "8th Grade"
+  };
+  return labels[grade] || `${grade} Grade`;
 }
 
 function formatDestination(trip) {
@@ -478,21 +509,67 @@ function reportStudentLabel(student) {
   return `${student.name} - ${gradeLabel(student.grade)}`;
 }
 
+function classOptionLabel(teacher) {
+  const savedName = savedTeacherName(teacher);
+  return savedName ? `${savedName} - ${teacher.room}` : teacher.room;
+}
+
+function sectionLabel(section) {
+  return section === "elementary" ? "Elementary" : "Middle School";
+}
+
+function gradeOptionsForTeacher(teacherId) {
+  return gradesForTeacher(teacherId).map((grade) => `<option value="${grade}">${gradeLabel(grade)}</option>`).join("");
+}
+
+function firstClassForSection(section) {
+  return teacherClasses(section)[0] || teacherClasses("middle")[0];
+}
+
+function firstClassForGrade(grade) {
+  return signoutClasses().find((teacher) => gradesForTeacher(teacher.id).includes(grade)) || firstClassForSection("middle");
+}
+
+function ensureTeacherSelection() {
+  if (!teacherById(state.selectedTeacherId)) {
+    state.selectedTeacherId = teacherClasses("middle")[0].id;
+  }
+  state.selectedTeacherSection = teacherById(state.selectedTeacherId)?.section || "middle";
+  if (!gradesForTeacher(state.selectedTeacherId).includes(state.selectedTeacherGrade)) {
+    state.selectedTeacherGrade = gradesForTeacher(state.selectedTeacherId)[0];
+  }
+}
+
+function ensureDisplaySelection() {
+  if (!["middle", "elementary"].includes(state.selectedDisplaySection)) {
+    state.selectedDisplaySection = "middle";
+  }
+  const availableClasses = teacherClasses(state.selectedDisplaySection);
+  if (!availableClasses.some((teacher) => teacher.id === state.selectedDisplayTeacherId)) {
+    state.selectedDisplayTeacherId = availableClasses[0]?.id || teacherClasses("middle")[0].id;
+  }
+  if (!gradesForTeacher(state.selectedDisplayTeacherId).includes(state.selectedDisplayGrade)) {
+    state.selectedDisplayGrade = gradesForTeacher(state.selectedDisplayTeacherId)[0];
+  }
+}
+
 function populateSelects() {
+  ensureTeacherSelection();
+  ensureDisplaySelection();
   els.teacherSelect.innerHTML = teacherClasses()
-    .map((teacher) => `<option value="${teacher.id}">${escapeHtml(teacherName(teacher))}</option>`)
+    .map((teacher) => `<option value="${teacher.id}">${escapeHtml(classOptionLabel(teacher))} - ${sectionLabel(teacher.section)}</option>`)
     .join("");
-  els.teacherGradeSelect.innerHTML = grades.map((grade) => `<option value="${grade}">${gradeLabel(grade)}</option>`).join("");
+  els.teacherGradeSelect.innerHTML = gradeOptionsForTeacher(state.selectedTeacherId);
   els.addStudentGradeSelect.innerHTML = grades.map((grade) => `<option value="${grade}">${gradeLabel(grade)}</option>`).join("");
   els.bulkImportGradeSelect.innerHTML = grades.map((grade) => `<option value="${grade}">${gradeLabel(grade)}</option>`).join("");
   els.destinationSelect.innerHTML = destinations.map((destination) => `<option value="${destination}">${destination}</option>`).join("");
-  els.destinationTeacherSelect.innerHTML = teachers.map((teacher) => `<option value="${teacher.id}">${escapeHtml(teacherName(teacher))} - ${teacher.room}</option>`).join("");
-  els.displayTeacherSelect.innerHTML = teacherClasses()
-    .map((teacher) => `<option value="${teacher.id}">${escapeHtml(teacherName(teacher))}</option>`)
+  els.destinationTeacherSelect.innerHTML = allTeacherRecords().map((teacher) => `<option value="${teacher.id}">${escapeHtml(teacherName(teacher))} - ${teacher.room}</option>`).join("");
+  els.displayTeacherSelect.innerHTML = teacherClasses(state.selectedDisplaySection)
+    .map((teacher) => `<option value="${teacher.id}">${escapeHtml(classOptionLabel(teacher))}</option>`)
     .join("");
-  els.displayGradeSelect.innerHTML = grades.map((grade) => `<option value="${grade}">${gradeLabel(grade)}</option>`).join("");
+  els.displayGradeSelect.innerHTML = gradeOptionsForTeacher(state.selectedDisplayTeacherId);
   els.displayDestinationSelect.innerHTML = destinations.map((destination) => `<option value="${destination}">${destination}</option>`).join("");
-  els.displayDestinationTeacherSelect.innerHTML = teachers.map((teacher) => `<option value="${teacher.id}">${escapeHtml(teacherName(teacher))} - ${teacher.room}</option>`).join("");
+  els.displayDestinationTeacherSelect.innerHTML = allTeacherRecords().map((teacher) => `<option value="${teacher.id}">${escapeHtml(teacherName(teacher))} - ${teacher.room}</option>`).join("");
   populateReportOptions();
   els.teacherSelect.value = state.selectedTeacherId;
   els.teacherGradeSelect.value = state.selectedTeacherGrade;
@@ -515,7 +592,7 @@ function populateReportOptions() {
   ].join("");
   els.reportTeacherSelect.innerHTML = [
     '<option value="all">All classes</option>',
-    ...teacherClasses().map((teacher) => `<option value="${teacher.id}">${escapeHtml(teacherName(teacher))}</option>`)
+    ...teacherClasses().map((teacher) => `<option value="${teacher.id}">${escapeHtml(classOptionLabel(teacher))}</option>`)
   ].join("");
   els.reportPieTeacherChecks.innerHTML = teacherClasses()
     .map((teacher) => `
@@ -704,6 +781,9 @@ function renderDisplayView() {
   const displayClassOut = active.filter((trip) => trip.teacherId === displayTeacher.id);
   const destinationNeedsTeacher = els.displayDestinationSelect.value === "Another Teacher's Room";
 
+  els.displaySectionTabs.forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.displaySection === state.selectedDisplaySection);
+  });
   els.displayTotalOut.textContent = active.length;
   els.displayCapacity.textContent = `${displayClassOut.length} / ${CLASS_OUT_LIMIT} out`;
   els.displayTeacherDestinationField.classList.toggle("hidden", !destinationNeedsTeacher);
@@ -718,7 +798,7 @@ function renderDisplayView() {
     ? `<strong>Capacity reached:</strong> ${fullClasses.map((item) => escapeHtml(teacherName(item.teacher))).join(", ")} must wait for someone to sign back in.`
     : "";
 
-  els.displayCards.innerHTML = teacherClasses()
+  els.displayCards.innerHTML = teacherClasses("middle")
     .map((teacher) => {
       const trips = active.filter((trip) => trip.teacherId === teacher.id);
       const alertMinutes = Number(state.settings.longAbsenceMinutes) || LONG_ABSENCE_MINUTES;
@@ -754,14 +834,14 @@ function renderDisplayView() {
 
 function renderElementaryDisplayCards(active) {
   const alertMinutes = Number(state.settings.longAbsenceMinutes) || LONG_ABSENCE_MINUTES;
-  els.elementaryDisplayCards.innerHTML = elementaryClasses
+  els.elementaryDisplayCards.innerHTML = teacherClasses("elementary")
     .map((classroom) => {
       const trips = active.filter((trip) => trip.teacherId === classroom.id);
       return `
         <article class="display-card elementary-card">
           <header>
             <div>
-              <h2>${escapeHtml(classroom.name)}</h2>
+              <h2>${escapeHtml(teacherName(classroom))}</h2>
               <span class="meta">${classroom.room}</span>
             </div>
             <span class="pill ${trips.length >= CLASS_OUT_LIMIT ? "danger" : ""}">${trips.length}/${CLASS_OUT_LIMIT}</span>
@@ -1140,7 +1220,6 @@ function saveTeacherName(event) {
 
 function addStudent(event) {
   event.preventDefault();
-  const teacher = teacherById(state.selectedTeacherId);
   const grade = els.addStudentGradeSelect.value;
   const name = els.newStudentNameInput.value.trim();
   if (!name) {
@@ -1155,6 +1234,11 @@ function addStudent(event) {
   };
   state.extraStudents.push(newStudent);
   state.medicalNotes[newStudent.id] = false;
+  const teacher = gradesForTeacher(state.selectedTeacherId).includes(grade)
+    ? teacherById(state.selectedTeacherId)
+    : firstClassForGrade(grade);
+  state.selectedTeacherId = teacher.id;
+  state.selectedTeacherSection = teacher.section;
   state.selectedTeacherGrade = grade;
   refreshStudents();
   saveState();
@@ -1216,6 +1300,9 @@ function bulkImportStudents() {
     state.extraStudents.push(student);
     state.medicalNotes[student.id] = false;
   });
+  const teacher = firstClassForGrade(grade);
+  state.selectedTeacherId = teacher.id;
+  state.selectedTeacherSection = teacher.section;
   state.selectedTeacherGrade = grade;
   refreshStudents();
   saveState();
@@ -1301,7 +1388,10 @@ function bindEvents() {
   els.teacherCodeForm.addEventListener("submit", unlockTeacherPage);
   els.teacherSelect.addEventListener("change", () => {
     state.selectedTeacherId = els.teacherSelect.value;
+    state.selectedTeacherSection = teacherById(state.selectedTeacherId)?.section || "middle";
+    state.selectedTeacherGrade = gradesForTeacher(state.selectedTeacherId)[0];
     saveState();
+    populateSelects();
     populateTeacherStudentSelect();
     render();
   });
@@ -1313,16 +1403,21 @@ function bindEvents() {
     render();
   });
   els.addStudentGradeSelect.addEventListener("change", () => {
-    state.selectedTeacherGrade = els.addStudentGradeSelect.value;
-    els.teacherGradeSelect.value = state.selectedTeacherGrade;
-    saveState();
-    populateTeacherStudentSelect();
-    render();
+    els.manageMessage.textContent = `Ready to add students to ${gradeLabel(els.addStudentGradeSelect.value)}.`;
   });
   els.studentSelect.addEventListener("change", render);
   els.destinationSelect.addEventListener("change", render);
   els.overrideCheck.addEventListener("change", render);
   els.signoutForm.addEventListener("submit", teacherSignOut);
+  els.displaySectionTabs.forEach((tab) => tab.addEventListener("click", () => {
+    state.selectedDisplaySection = tab.dataset.displaySection;
+    const nextClass = firstClassForSection(state.selectedDisplaySection);
+    state.selectedDisplayTeacherId = nextClass.id;
+    state.selectedDisplayGrade = gradesForTeacher(nextClass.id)[0];
+    saveState();
+    populateSelects();
+    render();
+  }));
   els.displayGradeSelect.addEventListener("change", () => {
     state.selectedDisplayGrade = els.displayGradeSelect.value;
     saveState();
@@ -1331,7 +1426,9 @@ function bindEvents() {
   });
   els.displayTeacherSelect.addEventListener("change", () => {
     state.selectedDisplayTeacherId = els.displayTeacherSelect.value;
+    state.selectedDisplayGrade = gradesForTeacher(state.selectedDisplayTeacherId)[0];
     saveState();
+    populateSelects();
     populateDisplayStudentSelect();
     render();
   });
