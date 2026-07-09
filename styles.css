@@ -969,11 +969,35 @@ h1 {
   padding: 18px;
 }
 
+.display-section {
+  display: grid;
+  gap: 12px;
+}
+
+.display-section > .section-heading {
+  margin: 0;
+  padding: 0 4px;
+}
+
+.elementary-section {
+  padding-top: 6px;
+}
+
+.elementary-cards {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(244, 251, 253, 0.94)),
+    #fff;
+}
+
 .display-card {
   display: grid;
   gap: 12px;
   min-height: 210px;
   padding: 18px;
+}
+
+.elementary-card {
+  border-color: #cfe8de;
 }
 
 .display-card header {

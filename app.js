@@ -19,6 +19,13 @@ const CLASS_PERIOD_MINUTES = 75;
 const SCHOOL_DAY_MINUTES = 450;
 
 const grades = ["5", "6", "7", "8"];
+const elementaryClasses = [
+  { id: "e-k", name: "Kindergarten", room: "Elementary" },
+  { id: "e-1", name: "1st Grade", room: "Elementary" },
+  { id: "e-2", name: "2nd Grade", room: "Elementary" },
+  { id: "e-3", name: "3rd Grade", room: "Elementary" },
+  { id: "e-4", name: "4th Grade", room: "Elementary" }
+];
 
 let teacherUnlocked = false;
 let teacherSubtab = "overview";
@@ -132,6 +139,7 @@ const els = {
   displaySignoutMessage: document.querySelector("#displaySignoutMessage"),
   capacityAlert: document.querySelector("#capacityAlert"),
   displayCards: document.querySelector("#displayCards"),
+  elementaryDisplayCards: document.querySelector("#elementaryDisplayCards"),
   dataContent: document.querySelector("#dataContent"),
   reportStudentSearch: document.querySelector("#reportStudentSearch"),
   reportStudentResults: document.querySelector("#reportStudentResults"),
@@ -729,6 +737,41 @@ function renderDisplayView() {
                   <li class="${tripMinutes(trip) >= alertMinutes ? "alert-list-item" : ""}">
                     <strong>${escapeHtml(studentNameForTrip(trip, { privateDisplay: true }))}</strong>
                     <div class="meta">${gradeLabel(studentById(trip.studentId)?.grade || "")} - ${escapeHtml(formatDestination(trip))}</div>
+                    <div class="timer">${elapsedLabel(trip.leftAt)}</div>
+                    ${tripMinutes(trip) >= alertMinutes ? `<div class="meta danger-text">Please check in with the teacher.</div>` : ""}
+                    <button class="return-button" type="button" data-return-id="${trip.id}">Sign Back In</button>
+                  </li>
+                `).join("")}</ul>`
+              : '<p class="empty">All students are in class.</p>'
+          }
+        </article>
+      `;
+    })
+    .join("");
+
+  renderElementaryDisplayCards(active);
+}
+
+function renderElementaryDisplayCards(active) {
+  const alertMinutes = Number(state.settings.longAbsenceMinutes) || LONG_ABSENCE_MINUTES;
+  els.elementaryDisplayCards.innerHTML = elementaryClasses
+    .map((classroom) => {
+      const trips = active.filter((trip) => trip.teacherId === classroom.id);
+      return `
+        <article class="display-card elementary-card">
+          <header>
+            <div>
+              <h2>${escapeHtml(classroom.name)}</h2>
+              <span class="meta">${classroom.room}</span>
+            </div>
+            <span class="pill ${trips.length >= CLASS_OUT_LIMIT ? "danger" : ""}">${trips.length}/${CLASS_OUT_LIMIT}</span>
+          </header>
+          ${
+            trips.length
+              ? `<ul>${trips.map((trip) => `
+                  <li class="${tripMinutes(trip) >= alertMinutes ? "alert-list-item" : ""}">
+                    <strong>${escapeHtml(studentNameForTrip(trip, { privateDisplay: true }))}</strong>
+                    <div class="meta">${escapeHtml(formatDestination(trip))}</div>
                     <div class="timer">${elapsedLabel(trip.leftAt)}</div>
                     ${tripMinutes(trip) >= alertMinutes ? `<div class="meta danger-text">Please check in with the teacher.</div>` : ""}
                     <button class="return-button" type="button" data-return-id="${trip.id}">Sign Back In</button>
