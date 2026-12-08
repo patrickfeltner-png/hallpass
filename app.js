@@ -2,9 +2,9 @@ import { firebaseConfig, firestoreSettings } from "./firebase-config.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import {
   doc,
-  getDoc,
   getFirestore,
   onSnapshot,
+  runTransaction,
   serverTimestamp,
   setDoc
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
@@ -63,16 +63,25 @@ const defaultState = {
   teacherNames: defaultTeacherNames,
   extraStudents: [],
   archivedStudentIds: [],
+  studentSex: {},
   medicalNotes: Object.fromEntries(baseStudents.map((student) => [student.id, student.medicalNote])),
   settings: {
     privacyMode: false,
     longAbsenceMinutes: LONG_ABSENCE_MINUTES,
     alertContacts: []
   },
-  trips: []
+  trips: [],
+  waitlist: []
 };
 
+const classroomParam = new URLSearchParams(location.search).get("classroom");
+const pinnedClassroom = signoutClasses().find((teacher) => teacher.id === classroomParam);
+const selectionKeys = [
+  "selectedTeacherId", "selectedTeacherGrade", "selectedTeacherSection",
+  "selectedDisplayTeacherId", "selectedDisplayGrade", "selectedDisplaySection"
+];
 let state = loadState();
+let passUpdatePending = false;
 let students = getAllStudents();
 let selectedReportStudentIdValue = "all";
 let firestoreDb = null;
@@ -134,7 +143,6 @@ const els = {
   bulkImportMessage: document.querySelector("#bulkImportMessage"),
   displayTotalOut: document.querySelector("#displayTotalOut"),
   displayCapacity: document.querySelector("#displayCapacity"),
-  displaySectionTabs: document.querySelectorAll("[data-display-section]"),
   displaySignoutForm: document.querySelector("#displaySignoutForm"),
   displayTeacherSelect: document.querySelector("#displayTeacherSelect"),
   displayGradeSelect: document.querySelector("#displayGradeSelect"),
@@ -144,11 +152,7 @@ const els = {
   displayDestinationTeacherSelect: document.querySelector("#displayDestinationTeacherSelect"),
   displaySignoutButton: document.querySelector("#displaySignoutButton"),
   displaySignoutMessage: document.querySelector("#displaySignoutMessage"),
-  capacityAlert: document.querySelector("#capacityAlert"),
-  middleDisplaySection: document.querySelector("#middleDisplaySection"),
-  elementaryDisplaySection: document.querySelector("#elementaryDisplaySection"),
   displayCards: document.querySelector("#displayCards"),
-  elementaryDisplayCards: document.querySelector("#elementaryDisplayCards"),
   dataContent: document.querySelector("#dataContent"),
   reportStudentSearch: document.querySelector("#reportStudentSearch"),
   reportStudentResults: document.querySelector("#reportStudentResults"),
@@ -191,6 +195,8 @@ function normalizeState(nextState) {
     extraStudents: Array.isArray(nextState?.extraStudents) ? nextState.extraStudents : [],
     archivedStudentIds: Array.isArray(nextState?.archivedStudentIds) ? nextState.archivedStudentIds : [],
     trips: Array.isArray(nextState?.trips) ? nextState.trips : [],
+    waitlist: Array.isArray(nextState?.waitlist) ? nextState.waitlist : [],
+    studentSex: { ...nextState?.studentSex },
     medicalNotes: { ...defaultState.medicalNotes, ...nextState?.medicalNotes },
     settings: {
       ...defaultState.settings,
@@ -245,15 +251,52 @@ function savedTeacherName(teacherOrId) {
   return state.teacherNames[teacher.id]?.trim() || teacher.name || "";
 }
 
-function saveState() {
+function saveState(...fields) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  if (!firestoreStateRef || isApplyingRemoteState) return;
-  setDoc(firestoreStateRef, {
-    ...state,
-    updatedAt: serverTimestamp()
-  }, { merge: true }).catch((error) => {
-    console.warn("Could not save HallPass state to Firestore. Local fallback is still saved.", error);
-  });
+  if (!fields.length || !firestoreStateRef || isApplyingRemoteState) return;
+  const changes = Object.fromEntries(fields.map((field) => [field, state[field]]));
+  setDoc(firestoreStateRef, { ...changes, updatedAt: serverTimestamp() }, { merge: true })
+    .catch((error) => console.warn("Could not save HallPass settings.", error));
+}
+
+async function updatePasses(change) {
+  if (passUpdatePending) return;
+  passUpdatePending = true;
+  const status = document.querySelector("#passStatus");
+  const showStatus = (message) => { status.textContent = message; };
+  showStatus("Saving…");
+  try {
+    let outcome;
+    if (hasFirebaseConfig()) {
+      if (!firestoreStateRef) throw new Error("HallPass is still connecting.");
+      outcome = await runTransaction(firestoreDb, async (transaction) => {
+        const snapshot = await transaction.get(firestoreStateRef);
+        const latest = normalizeState(snapshot.data());
+        const message = change(latest);
+        transaction.set(firestoreStateRef, {
+          trips: latest.trips,
+          waitlist: latest.waitlist,
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+        return message;
+      });
+    } else {
+      // Read again in local-only mode so another tab's recent actions are visible.
+      const latest = loadState();
+      outcome = change(latest);
+      state.trips = latest.trips;
+      state.waitlist = latest.waitlist;
+      saveState();
+    }
+    showStatus(outcome);
+    render();
+    return outcome;
+  } catch (error) {
+    console.warn("Could not save HallPass action.", error);
+    showStatus("Could not save. Check the connection and try again.");
+  } finally {
+    passUpdatePending = false;
+  }
 }
 
 function readLegacyStudentsForMigration() {
@@ -303,7 +346,7 @@ function mergeLegacyStudents() {
   });
   localStorage.setItem(LEGACY_MIGRATION_KEY, "done");
   refreshStudents();
-  saveState();
+  saveState("extraStudents", "medicalNotes");
   console.info(`Migrated ${additions.length} legacy HallPass students into Firestore.`);
   return true;
 }
@@ -330,19 +373,22 @@ async function initializeSharedData() {
       firestoreSettings.appStateDocument
     );
 
-    const snapshot = await getDoc(firestoreStateRef);
-    if (!snapshot.exists()) {
-      await setDoc(firestoreStateRef, {
-        ...state,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-    }
+    await runTransaction(firestoreDb, async (transaction) => {
+      const snapshot = await transaction.get(firestoreStateRef);
+      if (!snapshot.exists()) {
+        transaction.set(firestoreStateRef, {
+          ...state,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      }
+    });
 
     onSnapshot(firestoreStateRef, (remoteSnapshot) => {
       if (!remoteSnapshot.exists()) return;
       isApplyingRemoteState = true;
-      state = normalizeState(remoteSnapshot.data());
+      const selections = Object.fromEntries(selectionKeys.map((key) => [key, state[key]]));
+      state = { ...normalizeState(remoteSnapshot.data()), ...selections };
       refreshStudents();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       isApplyingRemoteState = false;
@@ -543,6 +589,10 @@ function ensureTeacherSelection() {
 }
 
 function ensureDisplaySelection() {
+  if (pinnedClassroom) {
+    state.selectedDisplayTeacherId = pinnedClassroom.id;
+    state.selectedDisplaySection = pinnedClassroom.section;
+  }
   if (!["middle", "elementary"].includes(state.selectedDisplaySection)) {
     state.selectedDisplaySection = "middle";
   }
@@ -556,6 +606,10 @@ function ensureDisplaySelection() {
 }
 
 function populateSelects() {
+  const destinationsBefore = [
+    els.destinationSelect, els.destinationTeacherSelect,
+    els.displayDestinationSelect, els.displayDestinationTeacherSelect
+  ].map((select) => [select, select.value]);
   ensureTeacherSelection();
   ensureDisplaySelection();
   els.teacherSelect.innerHTML = teacherClasses()
@@ -566,12 +620,15 @@ function populateSelects() {
   els.bulkImportGradeSelect.innerHTML = grades.map((grade) => `<option value="${grade}">${gradeLabel(grade)}</option>`).join("");
   els.destinationSelect.innerHTML = destinations.map((destination) => `<option value="${destination}">${destination}</option>`).join("");
   els.destinationTeacherSelect.innerHTML = allTeacherRecords().map((teacher) => `<option value="${teacher.id}">${escapeHtml(teacherName(teacher))} - ${teacher.room}</option>`).join("");
-  els.displayTeacherSelect.innerHTML = teacherClasses(state.selectedDisplaySection)
+  els.displayTeacherSelect.innerHTML = teacherClasses()
     .map((teacher) => `<option value="${teacher.id}">${escapeHtml(classOptionLabel(teacher))}</option>`)
     .join("");
   els.displayGradeSelect.innerHTML = gradeOptionsForTeacher(state.selectedDisplayTeacherId);
   els.displayDestinationSelect.innerHTML = destinations.map((destination) => `<option value="${destination}">${destination}</option>`).join("");
   els.displayDestinationTeacherSelect.innerHTML = allTeacherRecords().map((teacher) => `<option value="${teacher.id}">${escapeHtml(teacherName(teacher))} - ${teacher.room}</option>`).join("");
+  destinationsBefore.forEach(([select, value]) => {
+    if ([...select.options].some((option) => option.value === value)) select.value = value;
+  });
   populateReportOptions();
   els.teacherSelect.value = state.selectedTeacherId;
   els.teacherGradeSelect.value = state.selectedTeacherGrade;
@@ -609,18 +666,24 @@ function populateReportOptions() {
   els.reportTeacherSelect.value = [...els.reportTeacherSelect.options].some((option) => option.value === selectedTeacher) ? selectedTeacher : "all";
 }
 
+function populateStudentSelect(select, teacherId, grade, usePrivacy) {
+  const options = '<option value="">Choose your name</option>' +
+    studentsForClass(teacherId, grade)
+      .map((student) => `<option value="${student.id}">${escapeHtml(usePrivacy ? displayStudentName(student) : student.name)}</option>`)
+      .join("");
+  if (select.dataset.options === options) return;
+  const selected = select.value;
+  select.innerHTML = options;
+  select.dataset.options = options;
+  select.value = [...select.options].some((option) => option.value === selected) ? selected : "";
+}
+
 function populateTeacherStudentSelect() {
-  const options = studentsForClass(state.selectedTeacherId, state.selectedTeacherGrade)
-    .map((student) => `<option value="${student.id}">${escapeHtml(student.name)}</option>`)
-    .join("");
-  els.studentSelect.innerHTML = options;
+  populateStudentSelect(els.studentSelect, state.selectedTeacherId, state.selectedTeacherGrade, false);
 }
 
 function populateDisplayStudentSelect() {
-  const options = studentsForClass(state.selectedDisplayTeacherId, state.selectedDisplayGrade)
-    .map((student) => `<option value="${student.id}">${escapeHtml(student.name)}</option>`)
-    .join("");
-  els.displayStudentSelect.innerHTML = options;
+  populateStudentSelect(els.displayStudentSelect, state.selectedDisplayTeacherId, state.selectedDisplayGrade, true);
 }
 
 function switchView(viewName) {
@@ -643,17 +706,54 @@ function renderTeacherAccess() {
   els.teacherContent.classList.toggle("hidden", !teacherUnlocked);
 }
 
-function canStudentSignOut(studentId, teacherId, wantsOverride) {
-  if (!studentId) return { allowed: false, reason: "Add a student to this class first." };
-  const active = activeTrips();
-  const classOut = active.filter((trip) => trip.teacherId === teacherId);
-  const alreadyOut = active.find((trip) => trip.studentId === studentId);
-  const used = countTripsForStudent(studentId);
-  const hasMedicalNote = Boolean(state.medicalNotes[studentId]);
+function classroomWaitlist(data, teacherId, now = Date.now()) {
+  const today = new Date(now).toDateString();
+  return data.waitlist.filter((request) =>
+    request.teacherId === teacherId && new Date(request.requestedAt).toDateString() === today &&
+    !data.archivedStudentIds.includes(request.studentId) &&
+    !data.trips.some((trip) => !trip.returnedAt && trip.studentId === request.studentId)
+  );
+}
+
+function rosterSex(data, studentId) {
+  const sex = data.studentSex[studentId];
+  return sex === "male" || sex === "female" ? sex : "";
+}
+
+function nextWaitingForSex(data, teacherId, sex, now = Date.now()) {
+  return classroomWaitlist(data, teacherId, now).find((request) => rosterSex(data, request.studentId) === sex);
+}
+
+function canStudentSignOut(studentId, teacherId, wantsOverride, data = state, now = Date.now()) {
+  if (!studentId || data.archivedStudentIds.includes(studentId)) {
+    return { allowed: false, reason: "Choose your name first." };
+  }
+  const active = data.trips.filter((trip) => !trip.returnedAt);
+  const alreadyOut = active.some((trip) => trip.studentId === studentId);
+  const today = new Date(now).toDateString();
+  const used = data.trips.filter((trip) =>
+    trip.studentId === studentId && new Date(trip.leftAt).toDateString() === today
+  ).length;
+  const hasMedicalNote = Boolean(data.medicalNotes[studentId]);
 
   if (alreadyOut) return { allowed: false, reason: "You are already signed out." };
-  if (classOut.length >= CLASS_OUT_LIMIT) return { allowed: false, reason: "Two students are already out from this class." };
   if (used >= DAILY_LIMIT && !hasMedicalNote && !wantsOverride) return { allowed: false, reason: "Daily limit reached. Ask your teacher." };
+  const sex = rosterSex(data, studentId);
+  if (!sex) return { allowed: false, reason: "Ask your teacher to set your pass category in the roster." };
+  const classOut = active.filter((trip) => trip.teacherId === teacherId);
+  if (classOut.length >= CLASS_OUT_LIMIT) {
+    return { allowed: false, canWait: true, reason: "Two students are already out from this class." };
+  }
+  if (classOut.some((trip) => !rosterSex(data, trip.studentId))) {
+    return { allowed: false, canWait: true, reason: "An active pass needs a roster category. Ask your teacher." };
+  }
+  if (classOut.some((trip) => rosterSex(data, trip.studentId) === sex)) {
+    return { allowed: false, canWait: true, reason: "Your pass spot is in use. Join the waitlist." };
+  }
+  const next = nextWaitingForSex(data, teacherId, sex, now);
+  if (next && next.studentId !== studentId && !wantsOverride) {
+    return { allowed: false, canWait: true, reason: "The next student for this pass spot has priority." };
+  }
   if (used >= DAILY_LIMIT && hasMedicalNote) return { allowed: true, allowedBy: "doctor's note exemption" };
   if (used >= DAILY_LIMIT && wantsOverride) return { allowed: true, allowedBy: "teacher override" };
   return { allowed: true, allowedBy: "standard" };
@@ -736,7 +836,7 @@ function renderCurrentOut(trips, container) {
       <article class="out-card ${needsAlert ? "alert-card" : ""}">
         <div>
           <h3>${escapeHtml(studentNameForTrip(trip))}</h3>
-          <p class="meta">${escapeHtml(formatDestination(trip))} - out ${elapsedLabel(trip.leftAt)}</p>
+          <p class="meta">${escapeHtml(formatDestination(trip))} - out <span data-timer="${trip.leftAt}">${elapsedLabel(trip.leftAt)}</span></p>
           ${trip.note ? `<p class="meta">Note: ${escapeHtml(trip.note)}</p>` : ""}
           <span class="pill">${escapeHtml(trip.allowedBy)}</span>
           ${needsAlert ? `<span class="pill danger">over ${alertMinutes} min</span>` : ""}
@@ -765,6 +865,12 @@ function renderRosterForTeacher(teacher, grade) {
             <strong>${escapeHtml(student.name)}</strong>
             <span class="meta">${used}/${DAILY_LIMIT} sign-outs today - ${elapsedLabel(0, totalTimeForStudent(student.id))} total</span>
           </div>
+          <div class="roster-sex sex-options" role="group" aria-label="Sex for ${escapeHtml(student.name)}">
+            <button type="button" data-sex-id="${escapeHtml(student.id)}" data-sex="male"
+              aria-pressed="${rosterSex(state, student.id) === "male"}">Male</button>
+            <button type="button" data-sex-id="${escapeHtml(student.id)}" data-sex="female"
+              aria-pressed="${rosterSex(state, student.id) === "female"}">Female</button>
+          </div>
           <label class="switch">
             <input type="checkbox" data-medical-id="${student.id}" ${hasMedicalNote ? "checked" : ""}>
             Doctor's note
@@ -778,98 +884,55 @@ function renderRosterForTeacher(teacher, grade) {
 }
 
 function renderDisplayView() {
-  const active = activeTrips();
-  const displayTeacher = teacherById(state.selectedDisplayTeacherId);
-  const displayClassOut = active.filter((trip) => trip.teacherId === displayTeacher.id);
-  const selectedSectionClasses = teacherClasses(state.selectedDisplaySection);
-  const selectedSectionClassIds = new Set(selectedSectionClasses.map((teacher) => teacher.id));
-  const selectedSectionTrips = active.filter((trip) => selectedSectionClassIds.has(trip.teacherId));
-  const destinationNeedsTeacher = els.displayDestinationSelect.value === "Another Teacher's Room";
-
-  els.displaySectionTabs.forEach((tab) => {
-    tab.classList.toggle("active", tab.dataset.displaySection === state.selectedDisplaySection);
-  });
-  els.middleDisplaySection.classList.toggle("hidden", state.selectedDisplaySection !== "middle");
-  els.elementaryDisplaySection.classList.toggle("hidden", state.selectedDisplaySection !== "elementary");
-  els.displayTotalOut.textContent = selectedSectionTrips.length;
-  els.displayCapacity.textContent = `${displayClassOut.length} / ${CLASS_OUT_LIMIT} out`;
-  els.displayTeacherDestinationField.classList.toggle("hidden", !destinationNeedsTeacher);
+  const classroom = teacherById(state.selectedDisplayTeacherId);
+  const trips = activeTrips().filter((trip) => trip.teacherId === classroom.id);
+  const waiting = classroomWaitlist(state, classroom.id);
+  const alertMinutes = Number(state.settings.longAbsenceMinutes) || LONG_ABSENCE_MINUTES;
+  document.querySelector("#classroomTitle").textContent = teacherName(classroom);
+  document.querySelector("#classroomLink").href = `?classroom=${encodeURIComponent(classroom.id)}`;
+  document.querySelector("#classroomPicker").classList.toggle("hidden", Boolean(pinnedClassroom));
+  els.displayTotalOut.textContent = trips.length;
+  els.displayCapacity.textContent = `${trips.length} / ${CLASS_OUT_LIMIT} out`;
+  els.displayTeacherDestinationField.classList.toggle("hidden",
+    els.displayDestinationSelect.value !== "Another Teacher's Room");
   updateDisplaySignoutButton();
 
-  const fullClasses = selectedSectionClasses
-    .map((teacher) => ({ teacher, trips: active.filter((trip) => trip.teacherId === teacher.id) }))
-    .filter((item) => item.trips.length >= CLASS_OUT_LIMIT);
+  renderMarkup(els.displayCards, trips.length ? trips.map((trip) => `
+    <article class="classroom-trip" data-absence-start="${trip.leftAt}">
+      <h3>${escapeHtml(studentNameForTrip(trip, { privateDisplay: true }))}</h3>
+      <p>${escapeHtml(formatDestination(trip))}</p>
+      <div class="timer" data-timer="${trip.leftAt}"></div>
+      <p class="absence-alert danger-text hidden">Please check in with the teacher.</p>
+      <button class="return-button" type="button" data-return-id="${escapeHtml(trip.id)}"
+        data-return-name="${escapeHtml(studentNameForTrip(trip, { privateDisplay: true }))}">Sign Back In</button>
+    </article>`).join("") : '<p class="classroom-empty">Everyone is in class.</p>');
 
-  els.capacityAlert.classList.toggle("hidden", !fullClasses.length);
-  els.capacityAlert.innerHTML = fullClasses.length
-    ? `<strong>Capacity reached:</strong> ${fullClasses.map((item) => escapeHtml(teacherName(item.teacher))).join(", ")} must wait for someone to sign back in.`
-    : "";
-
-  els.displayCards.innerHTML = teacherClasses("middle")
-    .map((teacher) => {
-      const trips = active.filter((trip) => trip.teacherId === teacher.id);
-      const alertMinutes = Number(state.settings.longAbsenceMinutes) || LONG_ABSENCE_MINUTES;
-      return `
-        <article class="display-card">
-          <header>
-            <div>
-              <h2>${escapeHtml(teacherName(teacher))}</h2>
-              <span class="meta">${teacher.room}</span>
-            </div>
-            <span class="pill ${trips.length >= CLASS_OUT_LIMIT ? "danger" : ""}">${trips.length}/${CLASS_OUT_LIMIT}</span>
-          </header>
-          ${
-            trips.length
-              ? `<ul>${trips.map((trip) => `
-                  <li class="${tripMinutes(trip) >= alertMinutes ? "alert-list-item" : ""}">
-                    <strong>${escapeHtml(studentNameForTrip(trip, { privateDisplay: true }))}</strong>
-                    <div class="meta">${gradeLabel(studentById(trip.studentId)?.grade || "")} - ${escapeHtml(formatDestination(trip))}</div>
-                    <div class="timer">${elapsedLabel(trip.leftAt)}</div>
-                    ${tripMinutes(trip) >= alertMinutes ? `<div class="meta danger-text">Please check in with the teacher.</div>` : ""}
-                    <button class="return-button" type="button" data-return-id="${trip.id}">Sign Back In</button>
-                  </li>
-                `).join("")}</ul>`
-              : '<p class="empty">All students are in class.</p>'
-          }
-        </article>
-      `;
-    })
-    .join("");
-
-  renderElementaryDisplayCards(active);
+  renderMarkup(document.querySelector("#classroomWaitlist"), waiting.length ? waiting.map((request) => `
+    <li><strong>${escapeHtml(displayStudentName(studentById(request.studentId)))}</strong>
+      ${canStudentSignOut(request.studentId, classroom.id, false).allowed ? `
+        <span class="pill">Ready to sign out</span>
+        <button class="primary-action" type="button" data-start-request="${escapeHtml(request.id)}">Start Pass</button>` : ""}
+      <button type="button" data-remove-request="${escapeHtml(request.id)}">Leave waitlist</button>
+    </li>`).join("") : '<li>No one is waiting.</li>');
+  refreshTimers(alertMinutes);
 }
 
-function renderElementaryDisplayCards(active) {
-  const alertMinutes = Number(state.settings.longAbsenceMinutes) || LONG_ABSENCE_MINUTES;
-  els.elementaryDisplayCards.innerHTML = teacherClasses("elementary")
-    .map((classroom) => {
-      const trips = active.filter((trip) => trip.teacherId === classroom.id);
-      return `
-        <article class="display-card elementary-card">
-          <header>
-            <div>
-              <h2>${escapeHtml(teacherName(classroom))}</h2>
-              <span class="meta">${classroom.room}</span>
-            </div>
-            <span class="pill ${trips.length >= CLASS_OUT_LIMIT ? "danger" : ""}">${trips.length}/${CLASS_OUT_LIMIT}</span>
-          </header>
-          ${
-            trips.length
-              ? `<ul>${trips.map((trip) => `
-                  <li class="${tripMinutes(trip) >= alertMinutes ? "alert-list-item" : ""}">
-                    <strong>${escapeHtml(studentNameForTrip(trip, { privateDisplay: true }))}</strong>
-                    <div class="meta">${escapeHtml(formatDestination(trip))}</div>
-                    <div class="timer">${elapsedLabel(trip.leftAt)}</div>
-                    ${tripMinutes(trip) >= alertMinutes ? `<div class="meta danger-text">Please check in with the teacher.</div>` : ""}
-                    <button class="return-button" type="button" data-return-id="${trip.id}">Sign Back In</button>
-                  </li>
-                `).join("")}</ul>`
-              : '<p class="empty">All students are in class.</p>'
-          }
-        </article>
-      `;
-    })
-    .join("");
+function renderMarkup(element, markup) {
+  if (element.dataset.markup === markup) return;
+  element.innerHTML = markup;
+  element.dataset.markup = markup;
+}
+
+function refreshTimers(alertMinutes = Number(state.settings.longAbsenceMinutes) || LONG_ABSENCE_MINUTES) {
+  document.querySelectorAll("[data-timer]").forEach((timer) => {
+    const label = elapsedLabel(Number(timer.dataset.timer));
+    if (timer.textContent !== label) timer.textContent = label;
+  });
+  document.querySelectorAll("[data-absence-start]").forEach((card) => {
+    const overdue = Date.now() - Number(card.dataset.absenceStart) >= alertMinutes * 60000;
+    card.classList.toggle("alert-card", overdue);
+    card.querySelector(".absence-alert")?.classList.toggle("hidden", !overdue);
+  });
 }
 
 function renderTeacherSubtabs() {
@@ -1091,25 +1154,57 @@ function updateTeacherSignoutButton() {
 
 function updateDisplaySignoutButton() {
   const teacher = teacherById(state.selectedDisplayTeacherId);
-  const result = canStudentSignOut(els.displayStudentSelect.value, teacher.id, false);
-  els.displaySignoutButton.disabled = !result.allowed;
-  els.displaySignoutMessage.textContent = result.allowed ? "Ready to sign out." : result.reason;
+  const studentId = els.displayStudentSelect.value;
+  const result = canStudentSignOut(studentId, teacher.id, false);
+  const waiting = classroomWaitlist(state, teacher.id);
+  const position = waiting.findIndex((request) => request.studentId === studentId);
+  els.displaySignoutButton.disabled = position !== -1 || (!result.allowed && !result.canWait);
+  els.displaySignoutButton.textContent = result.canWait ? "Join Waitlist" : "Sign Out";
+  els.displaySignoutMessage.textContent = position !== -1 && result.allowed
+    ? "It’s your turn. Click Start Pass on the waitlist."
+    : position !== -1 ? `You are #${position + 1} on the waitlist.`
+      : result.allowed ? "Ready to sign out." : result.reason;
 }
 
-function createTrip({ studentId, teacherId, destination, destinationTeacherId, allowedBy, overrideReason = "", note = "" }) {
-  state.trips.unshift({
-    id: crypto.randomUUID(),
-    studentId,
-    teacherId,
-    destination,
-    destinationTeacherId,
-    leftAt: Date.now(),
-    returnedAt: null,
-    allowedBy,
-    overrideReason,
-    note
+function requestPass(pass, { wantsOverride = false, canJoin = false } = {}) {
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  return updatePasses((data) => {
+    const check = canStudentSignOut(pass.studentId, pass.teacherId, wantsOverride, data, now);
+    const waiting = classroomWaitlist(data, pass.teacherId, now);
+    const existing = waiting.find((request) => request.studentId === pass.studentId);
+    if (existing && canJoin) return `You are #${waiting.indexOf(existing) + 1} on the waitlist.`;
+    if (!check.allowed) {
+      if (!canJoin || !check.canWait) return check.reason;
+      data.waitlist = data.waitlist.filter((request) => new Date(request.requestedAt).toDateString() === new Date(now).toDateString());
+      data.waitlist.push({ ...pass, id, requestedAt: now });
+      return `You are #${waiting.length + 1} on the waitlist.`;
+    }
+    recordPass(data, pass, id, now, check.allowedBy);
+    return "Signed out.";
   });
-  saveState();
+}
+
+function recordPass(data, pass, id, leftAt, allowedBy) {
+  const { studentId, teacherId, destination, destinationTeacherId, overrideReason, note } = pass;
+  data.trips.unshift({
+    id, studentId, teacherId, destination, destinationTeacherId, overrideReason, note,
+    leftAt, returnedAt: null, allowedBy
+  });
+  data.waitlist = data.waitlist.filter((request) => request.studentId !== studentId);
+}
+
+function startWaitingPass(requestId, teacherId) {
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  return updatePasses((data) => {
+    const next = classroomWaitlist(data, teacherId, now).find((request) => request.id === requestId);
+    if (!next) return "This student is no longer on the waitlist.";
+    const check = canStudentSignOut(next.studentId, teacherId, false, data, now);
+    if (!check.allowed) return check.reason;
+    recordPass(data, next, id, now, check.allowedBy);
+    return "Pass started.";
+  });
 }
 
 function teacherSignOut(event) {
@@ -1129,49 +1224,46 @@ function teacherSignOut(event) {
     return;
   }
 
-  createTrip({
+  requestPass({
     studentId,
     teacherId: state.selectedTeacherId,
     destination,
     destinationTeacherId: destination === "Another Teacher's Room" ? els.destinationTeacherSelect.value : "",
-    allowedBy: check.allowedBy,
     overrideReason: wantsOverride ? els.overrideReason.value.trim() : "",
     note: els.teacherTripNote.value.trim()
-  });
+  }, { wantsOverride });
   els.overrideCheck.checked = false;
   els.overrideReason.value = "";
   els.teacherTripNote.value = "";
   render();
 }
 
-function displaySignOut(event) {
+async function displaySignOut(event) {
   event.preventDefault();
   const teacher = teacherById(state.selectedDisplayTeacherId);
   const studentId = els.displayStudentSelect.value;
   const destination = els.displayDestinationSelect.value;
-  const check = canStudentSignOut(studentId, teacher.id, false);
-
-  if (!check.allowed) {
-    els.displaySignoutMessage.textContent = check.reason;
-    return;
-  }
-
-  createTrip({
+  const outcome = await requestPass({
     studentId,
     teacherId: teacher.id,
     destination,
     destinationTeacherId: destination === "Another Teacher's Room" ? els.displayDestinationTeacherSelect.value : "",
-    allowedBy: check.allowedBy
-  });
-  render();
+    overrideReason: "",
+    note: ""
+  }, { canJoin: true });
+  if (outcome && els.displayStudentSelect.value === studentId) {
+    els.displayStudentSelect.value = "";
+    updateDisplaySignoutButton();
+  }
 }
 
 function returnStudent(tripId) {
-  state.trips = state.trips.map((trip) => (
-    trip.id === tripId ? { ...trip, returnedAt: Date.now() } : trip
-  ));
-  saveState();
-  render();
+  return updatePasses((data) => {
+    const trip = data.trips.find((item) => item.id === tripId && !item.returnedAt);
+    if (!trip) return "This pass is already closed.";
+    trip.returnedAt = Date.now();
+    return "Signed back in.";
+  });
 }
 
 function deleteStudent(studentId) {
@@ -1181,7 +1273,7 @@ function deleteStudent(studentId) {
     state.archivedStudentIds.push(studentId);
   }
   refreshStudents();
-  saveState();
+  saveState("archivedStudentIds");
   populateTeacherStudentSelect();
   populateDisplayStudentSelect();
   els.manageMessage.textContent = `${student.name} removed from the active roster. Their history is still in Data Center.`;
@@ -1189,12 +1281,13 @@ function deleteStudent(studentId) {
 }
 
 function resetDay() {
+  if (!window.confirm("Clear today’s pass records and waitlists for all classrooms?")) return;
   const today = new Date().toDateString();
-  state.trips = state.trips.filter((trip) => new Date(trip.leftAt).toDateString() !== today);
-  refreshStudents();
-  saveState();
-  populateSelects();
-  render();
+  updatePasses((data) => {
+    data.trips = data.trips.filter((trip) => new Date(trip.leftAt).toDateString() !== today);
+    data.waitlist = data.waitlist.filter((request) => new Date(request.requestedAt).toDateString() !== today);
+    return "Today’s records were cleared.";
+  });
 }
 
 function unlockTeacherPage(event) {
@@ -1218,7 +1311,7 @@ function saveTeacherName(event) {
     return;
   }
   state.teacherNames[teacher.id] = nextName;
-  saveState();
+  saveState("teacherNames");
   populateSelects();
   els.teacherSelect.value = teacher.id;
   els.manageMessage.textContent = "Teacher name saved.";
@@ -1248,7 +1341,7 @@ function addStudent(event) {
   state.selectedTeacherSection = teacher.section;
   state.selectedTeacherGrade = grade;
   refreshStudents();
-  saveState();
+  saveState("extraStudents", "medicalNotes");
   populateSelects();
   els.teacherSelect.value = teacher.id;
   els.teacherGradeSelect.value = grade;
@@ -1272,7 +1365,7 @@ function saveSettings() {
       .map((contact) => contact.trim())
       .filter(Boolean)
   };
-  saveState();
+  saveState("settings");
   els.settingsMessage.textContent = "Settings saved.";
   render();
 }
@@ -1312,7 +1405,7 @@ function bulkImportStudents() {
   state.selectedTeacherSection = teacher.section;
   state.selectedTeacherGrade = grade;
   refreshStudents();
-  saveState();
+  saveState("extraStudents", "medicalNotes");
   populateSelects();
   els.bulkStudentInput.value = "";
   els.bulkImportMessage.textContent = additions.length
@@ -1416,15 +1509,6 @@ function bindEvents() {
   els.destinationSelect.addEventListener("change", render);
   els.overrideCheck.addEventListener("change", render);
   els.signoutForm.addEventListener("submit", teacherSignOut);
-  els.displaySectionTabs.forEach((tab) => tab.addEventListener("click", () => {
-    state.selectedDisplaySection = tab.dataset.displaySection;
-    const nextClass = firstClassForSection(state.selectedDisplaySection);
-    state.selectedDisplayTeacherId = nextClass.id;
-    state.selectedDisplayGrade = gradesForTeacher(nextClass.id)[0];
-    saveState();
-    populateSelects();
-    render();
-  }));
   els.displayGradeSelect.addEventListener("change", () => {
     state.selectedDisplayGrade = els.displayGradeSelect.value;
     saveState();
@@ -1433,6 +1517,7 @@ function bindEvents() {
   });
   els.displayTeacherSelect.addEventListener("change", () => {
     state.selectedDisplayTeacherId = els.displayTeacherSelect.value;
+    state.selectedDisplaySection = teacherById(state.selectedDisplayTeacherId).section;
     state.selectedDisplayGrade = gradesForTeacher(state.selectedDisplayTeacherId)[0];
     saveState();
     populateSelects();
@@ -1476,9 +1561,42 @@ function bindEvents() {
   els.resetDayButton.addEventListener("click", resetDay);
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-return-id]");
-    if (button) returnStudent(button.dataset.returnId);
+    if (button) {
+      const name = button.dataset.returnName || studentNameForTrip(
+        state.trips.find((trip) => trip.id === button.dataset.returnId) || {}
+      );
+      if (window.confirm(`Sign ${name} back in?`)) returnStudent(button.dataset.returnId);
+    }
+    const start = event.target.closest("[data-start-request]");
+    if (start) startWaitingPass(start.dataset.startRequest, state.selectedDisplayTeacherId);
+    const remove = event.target.closest("[data-remove-request]");
+    if (remove && window.confirm("Remove this student from the waitlist?")) {
+      updatePasses((data) => {
+        data.waitlist = data.waitlist.filter((request) => request.id !== remove.dataset.removeRequest);
+        return "Removed from the waitlist.";
+      });
+    }
   });
   els.todayCounts.addEventListener("click", (event) => {
+    const sexButton = event.target.closest("[data-sex-id]");
+    if (sexButton && teacherUnlocked) {
+      const studentId = sexButton.dataset.sexId;
+      const sex = rosterSex(state, studentId) === sexButton.dataset.sex ? "" : sexButton.dataset.sex;
+      if (!["", "male", "female"].includes(sex)) return;
+      state.studentSex[studentId] = sex;
+      saveState();
+      if (firestoreStateRef) {
+        setDoc(firestoreStateRef, {
+          studentSex: { [studentId]: sex },
+          updatedAt: serverTimestamp()
+        }, { merge: true }).catch((error) => {
+          console.warn("Could not save the roster category.", error);
+          document.querySelector("#passStatus").textContent = "Roster change did not sync. Try saving it again.";
+        });
+      }
+      render();
+      return;
+    }
     const button = event.target.closest("[data-delete-student-id]");
     if (!button) return;
     deleteStudent(button.dataset.deleteStudentId);
@@ -1487,7 +1605,7 @@ function bindEvents() {
     const input = event.target.closest("[data-medical-id]");
     if (!input) return;
     state.medicalNotes[input.dataset.medicalId] = input.checked;
-    saveState();
+    saveState("medicalNotes");
     render();
   });
 }
@@ -1505,4 +1623,11 @@ populateSelects();
 bindEvents();
 render();
 initializeSharedData();
-setInterval(render, 1000);
+setInterval(refreshTimers, 1000);
+let displayDay = new Date().toDateString();
+setInterval(() => {
+  const today = new Date().toDateString();
+  if (displayDay === today) return;
+  displayDay = today;
+  render();
+}, 30000);
