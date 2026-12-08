@@ -624,15 +624,20 @@ h1 {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
     "info status"
+    "sex sex"
     "note delete";
   gap: 14px;
   align-items: center;
   min-height: 150px;
 }
 
-.roster-row > div {
+.roster-row > div:first-child {
   grid-area: info;
   min-width: 0;
+}
+
+.roster-sex {
+  grid-area: sex;
 }
 
 .roster-row .switch {
@@ -1135,6 +1140,7 @@ h1 {
     grid-template-areas:
       "info"
       "status"
+      "sex"
       "note"
       "delete";
   }
@@ -1165,4 +1171,150 @@ h1 {
     width: 150px;
     height: 150px;
   }
+}
+
+.classroom-page {
+  display: grid;
+  gap: 1rem;
+}
+
+.classroom-heading, .classroom-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1rem;
+}
+
+.classroom-heading h1 {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: clamp(1.9rem, 4vw, 3rem);
+}
+
+.classroom-picker label {
+  min-width: 12rem;
+}
+
+.classroom-out {
+  background: #112338;
+  color: #fff;
+  border-radius: 1rem;
+  padding: clamp(1rem, 3vw, 2rem);
+  min-height: 46vh;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 1rem;
+}
+
+.classroom-out .section-heading strong,
+.classroom-out .section-heading strong span {
+  color: inherit;
+}
+
+.classroom-out h2, .classroom-controls h2 {
+  margin: 0;
+}
+
+.classroom-trips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1rem;
+}
+
+.classroom-trip, .classroom-empty {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+  background: #1c354e;
+  color: #fff;
+  border: 2px solid transparent;
+  border-radius: .8rem;
+  padding: 1.25rem;
+  margin: 0;
+}
+
+.classroom-trip.alert-card {
+  background: #53251e;
+  border-color: #fab491;
+}
+
+.classroom-trip .absence-alert {
+  color: #fbd0b8;
+}
+
+.classroom-trip h3, .classroom-empty {
+  font-size: clamp(2rem, 6vw, 5rem);
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+.classroom-trip p, .classroom-trip .timer {
+  font-size: clamp(1.1rem, 2.4vw, 2rem);
+  color: inherit;
+  margin: .15rem 0;
+}
+
+.classroom-trip button {
+  margin-top: .75rem;
+}
+
+.classroom-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.classroom-form {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+
+.classroom-waitlist {
+  padding-inline-start: 1.5rem;
+  margin-block: .65rem 0;
+}
+
+.classroom-waitlist li + li {
+  margin-top: .5rem;
+}
+
+.classroom-waitlist button {
+  font-size: .85rem;
+  margin-inline-start: .4rem;
+}
+
+.pass-status:empty {
+  display: none;
+}
+
+@media (max-width: 750px) {
+  .classroom-controls {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sex-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
+.sex-options button {
+  border: 1px solid #8397ac;
+  border-radius: .4rem;
+  background: #fff;
+  color: #14283d;
+  padding: .45rem .75rem;
+  cursor: pointer;
+}
+
+.sex-options button[aria-pressed="true"] {
+  border-color: #174c86;
+  background: #174c86;
+  color: #fff;
+}
+
+.sex-options button:disabled {
+  opacity: .65;
+  cursor: wait;
 }

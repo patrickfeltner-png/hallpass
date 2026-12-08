@@ -302,68 +302,59 @@
           </div>
         </section>
 
+        <p id="passStatus" class="pass-status" role="status"></p>
         <section id="displayView" class="view active">
-          <div class="display-page">
-            <section class="display-hero">
-              <div>
-                <p class="eyebrow">Student sign-out</p>
-                <h1>Leaving the room?</h1>
-                <p>Select your grade, your name, and where you are going. Sign back in when you return.</p>
+          <div class="classroom-page">
+            <header class="classroom-heading">
+              <h1 id="classroomTitle">Classroom</h1>
+              <div id="classroomPicker" class="classroom-picker">
+                <label>
+                  Classroom
+                  <select id="displayTeacherSelect"></select>
+                </label>
+                <a id="classroomLink" href="#">Open classroom page</a>
               </div>
-              <div class="display-meter">
-                <span id="displayTotalOut">0</span>
-                <small>students currently out</small>
-              </div>
-            </section>
-            <section class="kiosk-panel">
+              <a href="./">All classrooms</a>
+            </header>
+            <section class="classroom-out" aria-labelledby="classroomOutTitle">
               <div class="section-heading">
-                <span>Sign Out</span>
-                <strong id="displayCapacity">0 / 2 out</strong>
+                <h2 id="classroomOutTitle">Currently Out</h2>
+                <strong><span id="displayTotalOut">0</span> out now</strong>
               </div>
-              <div class="section-switch" aria-label="School section">
-                <button class="section-tab active" type="button" data-display-section="middle">Middle School</button>
-                <button class="section-tab" type="button" data-display-section="elementary">Elementary</button>
-              </div>
-              <form id="displaySignoutForm" class="kiosk-form">
-                <label>
-                  Class
-                  <select id="displayTeacherSelect" required></select>
-                </label>
-                <label>
-                  Grade
-                  <select id="displayGradeSelect" required></select>
-                </label>
-                <label>
-                  Student
-                  <select id="displayStudentSelect" required></select>
-                </label>
-                <label>
-                  Destination
-                  <select id="displayDestinationSelect" required></select>
-                </label>
-                <label id="displayTeacherDestinationField" class="hidden">
-                  Teacher to visit
-                  <select id="displayDestinationTeacherSelect"></select>
-                </label>
-                <button id="displaySignoutButton" class="primary-action" type="submit">Sign Out</button>
-                <p id="displaySignoutMessage" class="form-message" aria-live="polite"></p>
-              </form>
+              <div id="displayCards" class="classroom-trips"></div>
             </section>
-            <section id="capacityAlert" class="capacity-alert hidden"></section>
-            <section id="middleDisplaySection" class="display-section">
-              <div class="section-heading">
-                <span>Middle School Classes</span>
-                <strong>5th - 8th grade</strong>
-              </div>
-              <div id="displayCards" class="display-cards"></div>
-            </section>
-            <section id="elementaryDisplaySection" class="display-section elementary-section">
-              <div class="section-heading">
-                <span>Elementary Classes</span>
-                <strong>Kindergarten - 4th grade</strong>
-              </div>
-              <div id="elementaryDisplayCards" class="display-cards elementary-cards"></div>
-            </section>
+            <div class="classroom-controls">
+              <section class="kiosk-panel">
+                <div class="section-heading">
+                  <h2>Sign Out</h2>
+                  <strong id="displayCapacity">0 / 2 out</strong>
+                </div>
+                <form id="displaySignoutForm" class="kiosk-form classroom-form">
+                  <label>
+                    Grade
+                    <select id="displayGradeSelect" required></select>
+                  </label>
+                  <label>
+                    Student
+                    <select id="displayStudentSelect" required></select>
+                  </label>
+                  <label>
+                    Destination
+                    <select id="displayDestinationSelect" required></select>
+                  </label>
+                  <label id="displayTeacherDestinationField" class="hidden">
+                    Teacher to visit
+                    <select id="displayDestinationTeacherSelect"></select>
+                  </label>
+                  <button id="displaySignoutButton" class="primary-action" type="submit">Sign Out</button>
+                  <p id="displaySignoutMessage" class="form-message"></p>
+                </form>
+              </section>
+              <section class="kiosk-panel" aria-labelledby="waitlistTitle">
+                <h2 id="waitlistTitle">Waitlist</h2>
+                <ol id="classroomWaitlist" class="classroom-waitlist"></ol>
+              </section>
+            </div>
           </div>
         </section>
 
