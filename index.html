@@ -316,13 +316,22 @@
               </div>
               <a href="./">All classrooms</a>
             </header>
-            <section class="classroom-out" aria-labelledby="classroomOutTitle">
-              <div class="section-heading">
-                <h2 id="classroomOutTitle">Currently Out</h2>
-                <strong><span id="displayTotalOut">0</span> out now</strong>
-              </div>
-              <div id="displayCards" class="classroom-trips"></div>
-            </section>
+            <div class="classroom-monitor">
+              <section class="classroom-out" aria-labelledby="classroomOutTitle">
+                <div class="section-heading">
+                  <h2 id="classroomOutTitle">Currently Out</h2>
+                  <strong><span id="displayTotalOut">0</span> out now</strong>
+                </div>
+                <div id="displayCards" class="classroom-trips"></div>
+              </section>
+              <section class="other-classrooms" aria-labelledby="otherClassroomsTitle">
+                <div class="section-heading">
+                  <h2 id="otherClassroomsTitle">Other Classrooms</h2>
+                  <strong id="otherClassroomTotal">0 out</strong>
+                </div>
+                <div id="otherClassroomCards" class="other-classroom-cards"></div>
+              </section>
+            </div>
             <div class="classroom-controls">
               <section class="kiosk-panel">
                 <div class="section-heading">

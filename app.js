@@ -885,7 +885,8 @@ function renderRosterForTeacher(teacher, grade) {
 
 function renderDisplayView() {
   const classroom = teacherById(state.selectedDisplayTeacherId);
-  const trips = activeTrips().filter((trip) => trip.teacherId === classroom.id);
+  const allOut = activeTrips();
+  const trips = allOut.filter((trip) => trip.teacherId === classroom.id);
   const waiting = classroomWaitlist(state, classroom.id);
   const alertMinutes = Number(state.settings.longAbsenceMinutes) || LONG_ABSENCE_MINUTES;
   document.querySelector("#classroomTitle").textContent = teacherName(classroom);
@@ -903,9 +904,10 @@ function renderDisplayView() {
       <p>${escapeHtml(formatDestination(trip))}</p>
       <div class="timer" data-timer="${trip.leftAt}"></div>
       <p class="absence-alert danger-text hidden">Please check in with the teacher.</p>
-      <button class="return-button" type="button" data-return-id="${escapeHtml(trip.id)}"
-        data-return-name="${escapeHtml(studentNameForTrip(trip, { privateDisplay: true }))}">Sign Back In</button>
+      <button class="return-button" type="button" data-return-id="${escapeHtml(trip.id)}">Sign Back In</button>
     </article>`).join("") : '<p class="classroom-empty">Everyone is in class.</p>');
+
+  renderOtherClassroomCards(allOut.filter((trip) => trip.teacherId !== classroom.id));
 
   renderMarkup(document.querySelector("#classroomWaitlist"), waiting.length ? waiting.map((request) => `
     <li><strong>${escapeHtml(displayStudentName(studentById(request.studentId)))}</strong>
@@ -915,6 +917,24 @@ function renderDisplayView() {
       <button type="button" data-remove-request="${escapeHtml(request.id)}">Leave waitlist</button>
     </li>`).join("") : '<li>No one is waiting.</li>');
   refreshTimers(alertMinutes);
+}
+
+function renderOtherClassroomCards(trips) {
+  document.querySelector("#otherClassroomTotal").textContent = `${trips.length} out`;
+  const roomIds = [...new Set(trips.map((trip) => trip.teacherId))];
+  roomIds.sort((a, b) => teacherName(a).localeCompare(teacherName(b)));
+  const cards = roomIds.map((roomId) => `
+    <article class="other-classroom-card">
+      <h3>${escapeHtml(teacherName(roomId))}</h3>
+      ${trips.filter((trip) => trip.teacherId === roomId).map((trip) => `
+        <div class="other-classroom-trip" data-absence-start="${trip.leftAt}">
+          <strong>${escapeHtml(studentNameForTrip(trip, { privateDisplay: true }))}</strong>
+          <span>${escapeHtml(formatDestination(trip))}</span>
+          <span class="timer" data-timer="${trip.leftAt}"></span>
+        </div>`).join("")}
+    </article>`).join("");
+  renderMarkup(document.querySelector("#otherClassroomCards"), cards ||
+    '<p class="empty">No students out in other classrooms.</p>');
 }
 
 function renderMarkup(element, markup) {
@@ -1561,12 +1581,7 @@ function bindEvents() {
   els.resetDayButton.addEventListener("click", resetDay);
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-return-id]");
-    if (button) {
-      const name = button.dataset.returnName || studentNameForTrip(
-        state.trips.find((trip) => trip.id === button.dataset.returnId) || {}
-      );
-      if (window.confirm(`Sign ${name} back in?`)) returnStudent(button.dataset.returnId);
-    }
+    if (button) returnStudent(button.dataset.returnId);
     const start = event.target.closest("[data-start-request]");
     if (start) startWaitingPass(start.dataset.startRequest, state.selectedDisplayTeacherId);
     const remove = event.target.closest("[data-remove-request]");

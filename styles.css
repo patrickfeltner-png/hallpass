@@ -1318,3 +1318,76 @@ h1 {
   opacity: .65;
   cursor: wait;
 }
+
+.classroom-monitor {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.other-classrooms {
+  min-width: 0;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: 1rem;
+}
+
+.other-classrooms h2 {
+  font-size: 1.2rem;
+  margin: 0;
+}
+
+.other-classroom-cards {
+  display: grid;
+  align-content: start;
+  gap: .6rem;
+}
+
+.other-classroom-card {
+  background: #eef3f8;
+  border-radius: .6rem;
+  padding: .65rem;
+  min-width: 0;
+}
+
+.other-classroom-card h3 {
+  font-size: .95rem;
+  margin: 0 0 .35rem;
+  overflow-wrap: anywhere;
+}
+
+.other-classroom-trip {
+  display: grid;
+  gap: .12rem;
+  padding: .4rem;
+  background: #fff;
+  border-radius: .35rem;
+  overflow-wrap: anywhere;
+  font-size: .9rem;
+}
+
+.other-classroom-trip + .other-classroom-trip {
+  margin-top: .35rem;
+}
+
+.other-classroom-trip .timer {
+  font-size: .85rem;
+  color: #344a63;
+}
+
+.other-classroom-trip.alert-card {
+  background: #fff1e7;
+  color: #8c331d;
+}
+
+@media (max-width: 850px) {
+  .classroom-monitor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .other-classroom-cards {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  }
+}
